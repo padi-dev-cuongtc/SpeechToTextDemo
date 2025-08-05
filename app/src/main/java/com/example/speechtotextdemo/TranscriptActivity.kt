@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Log
 import android.util.Log.VERBOSE
 import android.view.View
 import android.widget.Toast
@@ -270,7 +271,8 @@ class TranscriptActivity : AppCompatActivity() {
                 val tempFile = copyUriToCache(uri)
 
                 // Chia file thành nhiều đoạn 30s
-                val chunks = splitAudioIntoChunks(tempFile, 30)
+//                val chunks = splitAudioIntoChunks(tempFile, 30)
+                val chunks = splitAudioIntoChunksAndDenoise(tempFile, 30)
                 if (chunks.isEmpty()) {
                     runOnUiThread {
                         Toast.makeText(this@TranscriptActivity, "Không thể chia audio", Toast.LENGTH_SHORT).show()
@@ -326,6 +328,30 @@ class TranscriptActivity : AppCompatActivity() {
                 showLoading(false)
             }
         }
+    }
+
+    private fun splitAudioIntoChunksAndDenoise(
+        inputFile: File,
+        chunkDurationSec: Int = 30
+    ): List<File> {
+        val outputDir = File(cacheDir, "chunks").apply {
+            if (exists()) deleteRecursively()
+            mkdirs()
+        }
+        val outputPattern = File(outputDir, "chunk_%03d.wav").absolutePath
+
+        // Lọc nhiễu + chia file
+        // afftdn = FFT denoise (nhẹ, chạy nhanh trên Android)
+        val cmd = "-i \"${inputFile.absolutePath}\" -af afftdn -f segment -segment_time $chunkDurationSec -c:a pcm_s16le \"$outputPattern\""
+
+        val session = FFmpegKit.execute(cmd)
+        if (session.returnCode.isValueSuccess) {
+            Log.d("FFmpeg", "Tách & lọc nhiễu thành công")
+        } else {
+            Log.e("FFmpeg", "Lỗi FFmpeg: ${session.failStackTrace}")
+        }
+
+        return outputDir.listFiles()?.sortedBy { it.name } ?: emptyList()
     }
 
 }
