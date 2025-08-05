@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.antonkarpenko.ffmpegkit.FFmpegKit
 import com.example.speechtotextdemo.data.fpt.FptAsrResponse
 import com.example.speechtotextdemo.data.viettel.ViettelAsrResponse
 import com.example.speechtotextdemo.databinding.ActivityTranscriptBinding
@@ -87,7 +88,7 @@ class TranscriptActivity : AppCompatActivity() {
         }
         binding.btnTranscript.setOnClickListener {
             if (audioUri != null) {
-                transcriptAudio(audioUri!!)
+                transcriptAudio2(audioUri!!)
             } else {
                 Toast.makeText(this, "Please import audio first", Toast.LENGTH_SHORT).show()
             }
@@ -246,6 +247,84 @@ class TranscriptActivity : AppCompatActivity() {
             binding.progressBar.visibility = if (show) View.VISIBLE else View.GONE
             binding.btnTranscript.isEnabled = !show
             binding.btnImport.isEnabled = !show
+        }
+    }
+
+    private fun splitAudioIntoChunks(inputFile: File, chunkDurationSec: Int = 30): List<File> {
+        val outputDir = File(cacheDir, "chunks").apply {
+            if (exists()) deleteRecursively()
+            mkdirs()
+        }
+        val outputPattern = File(outputDir, "chunk_%03d.wav").absolutePath
+
+        val cmd = "-i \"${inputFile.absolutePath}\" -f segment -segment_time $chunkDurationSec -c copy \"$outputPattern\""
+        FFmpegKit.execute(cmd)
+
+        return outputDir.listFiles()?.sortedBy { it.name } ?: emptyList()
+    }
+
+    private fun transcriptAudio2(uri: Uri) {
+        scope.launch {
+            showLoading(true)
+            try {
+                val tempFile = copyUriToCache(uri)
+
+                // Chia file thành nhiều đoạn 30s
+                val chunks = splitAudioIntoChunks(tempFile, 30)
+                if (chunks.isEmpty()) {
+                    runOnUiThread {
+                        Toast.makeText(this@TranscriptActivity, "Không thể chia audio", Toast.LENGTH_SHORT).show()
+                    }
+                    return@launch
+                }
+
+                val client = createOkHttpClient()
+                val option = intent.extras?.getInt(TranscriptWrapper.EXTRA_OPTION)
+
+                val allResults = mutableListOf<String>()
+
+                // Gửi từng đoạn
+                for ((index, chunk) in chunks.withIndex()) {
+                    runOnUiThread {
+                        binding.tvResult.text = "Đang xử lý đoạn ${index + 1}/${chunks.size}..."
+                    }
+
+                    val request = when (option) {
+                        TranscriptWrapper.VIETTEL -> buildViettelRequest(chunk)
+                        TranscriptWrapper.FPT -> buildFptRequest(chunk)
+                        else -> null
+                    }
+                    if (request == null) continue
+
+                    val responseBody = client.newCall(request).execute().body?.string() ?: ""
+
+                    when (option) {
+                        TranscriptWrapper.VIETTEL -> {
+                            val asrResponse = gson.fromJson(responseBody, ViettelAsrResponse::class.java)
+                            allResults.add(asrResponse.response.result.joinToString(" ") { it.transcript ?: "" })
+                        }
+                        TranscriptWrapper.FPT -> {
+                            val fptResponse = gson.fromJson(responseBody, FptAsrResponse::class.java)
+                            if (fptResponse.status == 0) {
+                                allResults.add(fptResponse.hypotheses?.joinToString(" ") { it.utterance } ?: "")
+                            }
+                        }
+                    }
+                }
+
+                // Ghép kết quả
+                runOnUiThread {
+                    binding.tvResult.text = allResults.joinToString(" ").ifBlank { "Không nhận dạng được" }
+                }
+
+            } catch (e: Exception) {
+                e.printStackTrace()
+                runOnUiThread {
+                    Toast.makeText(this@TranscriptActivity, "Upload failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                showLoading(false)
+            }
         }
     }
 

@@ -56,4 +56,5 @@ dependencies {
     implementation("com.github.ihsanbal:LoggingInterceptor:3.1.0") {
         exclude(group = "org.json", module = "json")
     }
+    implementation("com.antonkarpenko:ffmpeg-kit-min:1.0.3")
 }
