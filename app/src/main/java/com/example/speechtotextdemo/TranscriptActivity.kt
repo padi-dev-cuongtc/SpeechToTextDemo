@@ -89,7 +89,8 @@ class TranscriptActivity : AppCompatActivity() {
         }
         binding.btnTranscript.setOnClickListener {
             if (audioUri != null) {
-                transcriptAudio2(audioUri!!)
+                transcriptAudio(audioUri!!)
+//                transcriptAudio2(audioUri!!)
             } else {
                 Toast.makeText(this, "Please import audio first", Toast.LENGTH_SHORT).show()
             }
@@ -101,12 +102,13 @@ class TranscriptActivity : AppCompatActivity() {
             showLoading(true)
             try {
                 val tempFile = copyUriToCache(uri)
+                val denoisedFile = denoiseAudio(tempFile)
                 val client = createOkHttpClient()
 
                 val option = intent.extras?.getInt(TranscriptWrapper.EXTRA_OPTION)
                 val request = when (option) {
-                    TranscriptWrapper.VIETTEL -> buildViettelRequest(tempFile)
-                    TranscriptWrapper.FPT -> buildFptRequest(tempFile)
+                    TranscriptWrapper.VIETTEL -> buildViettelRequest(denoisedFile)
+                    TranscriptWrapper.FPT -> buildFptRequest(denoisedFile)
                     else -> null
                 }
 
@@ -352,6 +354,22 @@ class TranscriptActivity : AppCompatActivity() {
         }
 
         return outputDir.listFiles()?.sortedBy { it.name } ?: emptyList()
+    }
+
+    private fun denoiseAudio(inputFile: File): File {
+        val outputFile = File(cacheDir, "denoised.wav").apply {
+            if (exists()) delete()
+        }
+
+        val cmd = "-i \"${inputFile.absolutePath}\" -af afftdn -c:a pcm_s16le \"${outputFile.absolutePath}\""
+
+        val session = FFmpegKit.execute(cmd)
+        if (!session.returnCode.isValueSuccess) {
+            Log.e("FFmpeg", "Lỗi lọc nhiễu: ${session.failStackTrace}")
+            return inputFile // fallback: trả lại file gốc nếu fail
+        }
+
+        return outputFile
     }
 
 }
